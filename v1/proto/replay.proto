@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package replay.v1;
+
+option go_package = "github.com/MaanasTaneja/replay/v1/gen;replayv1";
+
+// Messages is our data model, what we want to pass and recieve basically.
+// so the system is like this
+// we must submit a video 
+
+// probably create a video upload request with the videos bytes? or what? how do we upload to grpc api
+// saying this is upload request? (like  rpc - uploadVideo()) and then when upload sucesseds that should return the uploaded link uri..
+// and once that is there, the replayctl will
+// then call register video with that uri. and then cfeate job with that video id (two more funciton calls)
+
+enum JobStatus {
+    JOB_STATUS_UNSPECIFIED = 0;
+    JOB_STATUS_QUEUED = 1;
+    JOB_STATUS_RUNNING = 2;
+    JOB_STATUS_DONE = 3;
+    JOB_STATUS_FAILED = 4;
+}
+
+enum VideoStatus {
+    VIDEO_STATUS_UNSPECIFIED = 0;
+    VIDEO_STATUS_UPLOADING = 1;
+    VIDEO_STATUS_UPLOADED = 2;
+    VIDEO_STATUS_UPLOAD_FAILED = 3;
+}
+
+message UploadVideoMetadata {
+    string filename = 1;
+    string content_type = 2;
+    int64 expected_size_bytes = 3; // so that reciever can allocate these many bytes
+    string expected_sha256 = 4; // adn verficiation after the fact.
+    // if this does not match we can set failed, and so on.
+}
+
+message UploadVideoRequest {
+    oneof payload {
+        UploadVideoMetadata metadata = 1;
+        bytes chunk = 2; // send upload the video chunk by chunk.
+    }
+}
+
+// Main Video Data model (message that would be passed)
+message Video {
+    // This message must be what we get back from our regitser rpc
+    int64 id = 1; // Video id from table
+    string storage_uri = 2; // where video is stored in our service (blob or local)
+    VideoStatus status = 3; // status of video
+    int64 stored_bytes = 4; // its stored size
+    string sha256 = 5; // its sha
+
+    string content_type = 6; // content type extension.
+    string orignal_filename = 7; // orignal file name during upload.
+}
+
+message UploadVideoResponse {
+    // I want to actually recieve the whole video record created and eerything.
+    Video video = 1;
+}
+
+message Job {
+    // This is the message we will get back after job is created in the table
+    int64 job_id = 1;
+    int64 video_id = 2;
+    JobStatus status = 3;
+}
+
+message InitiateParseRequest {
+    int64 video_id = 1; // elevates stored video to a processable job
+    string idempotency_key = 2; // so that only one job per video
+}
+
+message InitiateParseResponse {
+    Job job = 1;
+}
+
+message GetJobRequest {
+    int64 job_id = 1;
+}
+
+message GetJobResponse {
+    Job job = 1; // return job messgae, we can checkstatus there. or just return job status?
+}
+
+message ListShotsRequest {
+    int64 video_id = 1;
+}
+
+message Shot {
+    int32 ordinal = 1; // shot number 1? 2? 3?
+    int64 start_ms = 2;
+    int64 end_ms = 3;
+}
+
+message ListShotsResponse{
+    int64 job_id = 1;       // job selected as latest successful job
+    repeated Shot shots = 2;
+}
+
+// Debug messages
+
+message DebugVideoQueryRequest{
+    int64 video_id = 1;
+}
+
+message DebugVideoQueryResponse{
+    Video video = 1;
+}
+
+message DebugVideoInsertRequest{
+    Video video = 1;
+}
+
+message DebugVideoInsertResponse{
+    int64 id = 1;
+}
+
+message DebugVideoDeleteRequest{
+    int64 video_id = 1;
+}
+
+message DebugVideoDeleteResponse{
+    bool sucess = 1;
+}
+
+service ReplayService {
+    // Main Replay Service.
+    // When need to add authentication then there would be anther auth service that may run
+    // Perhaps storage servcie is seperate? nah not needed since our storage pattern is not special 
+    // or anything like that.
+
+    rpc UploadVideo(stream UploadVideoRequest)
+        returns (UploadVideoResponse);
+    
+    rpc InitiateParse(InitiateParseRequest)
+        returns (InitiateParseResponse);
+    
+    rpc GetJob(GetJobRequest)
+        returns (GetJobResponse);
+
+    rpc ListAllScenes(ListShotsRequest) 
+        returns (ListShotsResponse); 
+
+    rpc Debug_VideoQuery(DebugVideoQueryRequest)
+        returns (DebugVideoQueryResponse);
+        
+    rpc Debug_VideoInsert(DebugVideoInsertRequest)
+        returns (DebugVideoInsertResponse);
+
+    rpc Debug_VideoDelete(DebugVideoDeleteRequest)
+        returns (DebugVideoDeleteResponse);
+}
