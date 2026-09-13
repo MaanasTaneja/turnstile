@@ -1,0 +1,9 @@
+# Go build outputs
+/bin/
+/api
+/replay-api
+/replayctl
+/worker
+*.exe
+*.test
+*.out
