@@ -9,16 +9,14 @@ import (
 	"syscall"
 	"time"
 
-	replaystore "github.com/MaanasTaneja/turnstile/pkg/jobstore"
-	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
+	"github.com/MaanasTaneja/turnstile/pkg/jobstore"
+	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store interface {
-	ClaimJob(ctx context.Context, parserPath string, claimant string, maxRetries int) (*replayv1.Job, error)
-	MarkJobFailed(ctx context.Context, job *replayv1.Job, errorMessage error) error
-
-	GetVideoByID(ctx context.Context, id int64) (*replayv1.Video, error)
+	ClaimJob(ctx context.Context, claimant string, maxRetries int) (*turnstilev1.Job, error)
+	MarkJobFailed(ctx context.Context, job *turnstilev1.Job, errorMessage error) error
 }
 
 // so the paradigm i am going with here, is going to be pretty simple
@@ -27,8 +25,7 @@ type Store interface {
 // we cancel the context and it shoudl propagate down everything.
 
 func main() {
-	// here i need an argument as well that points to the parser scrupt and a verison
-	parserBackend := flag.String("parser", "", "point to a parser python script")
+	concurrency := flag.Int("concurrency", 4, "number of python scripts this scheduler runs at once")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -41,19 +38,30 @@ func main() {
 
 	defer cancel()
 
-	pgConnString := os.Getenv("REPLAY_POSTGRES_DB")
+	pgConnString := os.Getenv("TURNSTILE_POSTGRES_DB")
 	if pgConnString == "" {
-		pgConnString = "postgres://maanas:maanas@localhost:5432/replay?sslmode=disable"
+		pgConnString = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
 	}
 
 	postgresPool, err := initPostgresPool(signalCtx, logger, pgConnString)
 	if err != nil {
-		logger.Error("pg pool was not initialized %s: %v", pgConnString, err)
+		logger.Error("pg pool was not initialized", "error", err)
 		os.Exit(1)
 	}
 
-	workerStore := replaystore.New(logger, postgresPool)
-	worker := NewReplayWorker(workerStore, logger, *parserBackend)
+	defer postgresPool.Close()
+
+	workerStore := jobstore.New(logger, postgresPool)
+	// TODO: toolchains are per job now (each job brings its own requirements),
+	// so this shared one is only a placeholder until runJob provisions per job.
+	toolChain := NewPythonToolChain(logger, "toolchain")
+	worker := NewWorker(workerStore, logger, toolChain)
+
+	workCtx, cancelWork := context.WithCancel(signalCtx)
+	defer cancelWork()
+
+	logger.Info("turnstile jobscheduler started", "concurrency", *concurrency)
+	worker.run(workCtx, cancelWork, *concurrency)
 
 }
 

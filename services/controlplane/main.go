@@ -2,7 +2,7 @@ package main
 
 // package main is the only one that creates a executable.
 // A complete executable must have a package main containing func main() with no parameters or return values.
-// go run ./cmd/api compiles and executes the main package in cmd/api.
+// go run ./services/controlplane compiles and executes this package.
 
 import (
 	"context" // Context is a google package.
@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MaanasTaneja/turnstile/controlplane/server"
-	store "github.com/MaanasTaneja/turnstile/pkg/jobstore"
-	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
+	"github.com/MaanasTaneja/turnstile/pkg/jobstore"
+	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
+	"github.com/MaanasTaneja/turnstile/services/controlplane/server"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 )
@@ -30,12 +30,8 @@ import (
 // parent.Done is closed or cancel is called. func WithCancel(parent Context) (ctx Context, cancel CancelFunc)
 
 func main() {
-	// Main API server here, should create the grpc server, run it and have context to maintain all connections
-	// and states.
-
-	// Replayctl will call these functions direct from this gRPC API server.
-	// Later I'll make a rest API server on top of this? or I should do it right now
-	// http is the main http rest api server standard. and is our gateway
+	// Turnstile control plane: serves the JobService gRPC API that turnstilectl talks to.
+	// It only writes queued jobs and reads results; the jobscheduler does the running.
 
 	if err := run(); err != nil {
 		slog.Error("main run method error", "error", err)
@@ -100,41 +96,36 @@ func run() error {
 	// Why are signals used? Since we want to make sure we terminate gracefully, let the connections shut down
 	// Then only kill process. (so we catch sig term and sig kill)
 
-	address := os.Getenv("REPLAY_GRPC_API_ADDRESS")
+	address := os.Getenv("TURNSTILE_GRPC_ADDRESS")
 	if address == "" {
 		address = ":50052" // Default grpc port
 	}
 
-	pgConnString := os.Getenv("REPLAY_POSTGRES_DB")
+	pgConnString := os.Getenv("TURNSTILE_POSTGRES_DB")
 	if pgConnString == "" {
-		pgConnString = "postgres://maanas:maanas@localhost:5432/replay?sslmode=disable"
-	}
-
-	blobStorageAddress := os.Getenv("REPLAY_BLOB_STORAGE_ADDRESS")
-	if blobStorageAddress == "" {
-		blobStorageAddress = "/test/" // local system?
+		pgConnString = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
 	}
 
 	pgPool, err := initPostgresPool(signalCtx, logger, pgConnString)
 	if err != nil {
-		logger.Error("pg pool was not initialized %s: %v", pgConnString, err)
-		return fmt.Errorf("pg pool was not initialized %s: %v", pgConnString, err)
+		logger.Error("pg pool was not initialized", "error", err)
+		return fmt.Errorf("pg pool was not initialized: %w", err)
 	}
 
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		logger.Error("listen on %s: %v", address, err)
-		return fmt.Errorf("listen on %s: %v", address, err)
+		logger.Error("could not listen", "address", address, "error", err)
+		return fmt.Errorf("listen on %s: %w", address, err)
 	}
 
 	grpcServer := grpc.NewServer()
 
 	// Create postgres database object
-	postgresStore := store.New(logger, pgPool)
+	postgresStore := jobstore.New(logger, pgPool)
 
 	handler := server.New(logger, postgresStore)
 
-	replayv1.RegisterReplayServiceServer(grpcServer, handler)
+	turnstilev1.RegisterJobServiceServer(grpcServer, handler)
 
 	// Now we must have throw a subroutine that will block until ctx dies (signal recieved)
 	// and close grpc server
@@ -146,12 +137,12 @@ func run() error {
 		grpcServer.GracefulStop()
 	}()
 
-	logger.Info("Replay API listening on %s", address)
+	logger.Info("turnstile control plane listening", "address", address)
 	// Now start server
 
 	if err := grpcServer.Serve(listener); err != nil {
 		logger.Error("cannot serve grpcServer", "error", err)
-		return fmt.Errorf("cannot serve grpcServer", "error", err)
+		return fmt.Errorf("cannot serve grpcServer: %w", err)
 	}
 
 	return nil

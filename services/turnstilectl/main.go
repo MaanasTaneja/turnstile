@@ -8,18 +8,18 @@ import (
 	"os/signal"
 	"syscall"
 
-	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
+	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// if i make each repalyctl command have an execute or run funciton in itself that takesin the grpc client an then
+// if i make each turnstilectl command have an execute or run funciton in itself that takesin the grpc client an then
 // has a func that has all the running mechanics i thikn this could work
 // what do you think?
 
-func replayExec(args []string, commandMap map[string]ReplayctlCommand, logger *slog.Logger) (ReplayctlCommand, error) {
+func turnstilectlExec(args []string, commandMap map[string]TurnstilectlCommand, logger *slog.Logger) (TurnstilectlCommand, error) {
 	if len(args) < 2 {
-		return ReplayctlCommand{}, fmt.Errorf("no command supplied")
+		return TurnstilectlCommand{}, fmt.Errorf("no command supplied")
 	}
 
 	// Set up signals so we can always gracefully exit and close down all connections before dying
@@ -34,7 +34,7 @@ func replayExec(args []string, commandMap map[string]ReplayctlCommand, logger *s
 
 	defer cancelSignals()
 
-	grpcAddress := os.Getenv("REPLAY_GRPC_ENDPOINT")
+	grpcAddress := os.Getenv("TURNSTILE_GRPC_ENDPOINT")
 	if grpcAddress == "" {
 		grpcAddress = "localhost:50052"
 	}
@@ -45,19 +45,19 @@ func replayExec(args []string, commandMap map[string]ReplayctlCommand, logger *s
 	)
 	if err != nil {
 		logger.Error("was not able to initalize client - server connection with api", "error", err)
-		return ReplayctlCommand{}, err
+		return TurnstilectlCommand{}, err
 	}
 
 	defer conn.Close()
 
-	// now creatre the grpc replay server client object, so we can call methods.
-	grpcClient := replayv1.NewReplayServiceClient(conn)
-	logger.Info("Replay Client initialized and connected to service.")
+	// now creatre the grpc job service client object, so we can call methods.
+	grpcClient := turnstilev1.NewJobServiceClient(conn)
+	logger.Info("turnstilectl connected to control plane", "address", grpcAddress)
 
 	// read the map based on the input arguments
 	command, ok := commandMap[args[1]]
 	if !ok {
-		return ReplayctlCommand{}, fmt.Errorf("unknown command %q", args[1])
+		return TurnstilectlCommand{}, fmt.Errorf("unknown command %q", args[1])
 		// I  should echo back the command that run suecfully or unsucessfully depends on subcommands
 	}
 
@@ -83,15 +83,15 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	if len(os.Args) < 2 {
-		fmt.Println("replayctl v0.01 usage: replayctl <debug-query|debug-insert|debug-delete>")
+		fmt.Println("turnstilectl v0.01 usage: turnstilectl <submit|get>")
 		os.Exit(1)
 	}
 
-	commandMap := GenerateReplayctlCommandMap()
+	commandMap := GenerateTurnstilectlCommandMap()
 
 	// Parse the arguments and supply them to execute.
-	if _, err := replayExec(os.Args, commandMap, logger); err != nil {
-		logger.Error("replayctl command failed", "error", err)
+	if _, err := turnstilectlExec(os.Args, commandMap, logger); err != nil {
+		logger.Error("turnstilectl command failed", "error", err)
 		os.Exit(1)
 	}
 }
