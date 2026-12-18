@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 )
 
 // this one will dfine the command map stuff, i would say a registry is probably better?

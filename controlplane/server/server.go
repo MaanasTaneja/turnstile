@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 )
 
 type DataStore interface {

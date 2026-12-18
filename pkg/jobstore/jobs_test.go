@@ -1,4 +1,4 @@
-package store
+package jobstore
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

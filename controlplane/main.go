@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MaanasTaneja/replay/internal/server"
-	"github.com/MaanasTaneja/replay/internal/store"
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	"github.com/MaanasTaneja/turnstile/controlplane/server"
+	store "github.com/MaanasTaneja/turnstile/pkg/jobstore"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 )

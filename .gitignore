@@ -1,9 +1,9 @@
 # Go build outputs
 /bin/
-/api
-/replay-api
-/replayctl
-/worker
+/controlplane/controlplane
+/jobscheduler/jobscheduler
+/turnstilectl/turnstilectl
 *.exe
 *.test
 *.out
+.DS_Store

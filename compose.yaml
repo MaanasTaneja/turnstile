@@ -12,7 +12,6 @@ services:
     volumes:
       - replay_postgres_data:/var/lib/postgresql/data
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
-      - ./migrations/debug/900_debug.sql:/docker-entrypoint-initdb.d/900_debug.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

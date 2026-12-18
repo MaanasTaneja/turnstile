@@ -1,10 +1,10 @@
-package store
+package jobstore
 
 import (
 	"context"
 	"fmt"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 )
 
 func jobStatusFromDB(jobStatus string) (replayv1.JobStatus, error) {

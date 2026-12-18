@@ -12,7 +12,7 @@ import (
 
 	uuid "github.com/google/uuid"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	replayv1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 )
 
 // okay there is one problem, i feel like our job proto and the one in the table is different

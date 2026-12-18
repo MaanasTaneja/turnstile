@@ -1,4 +1,4 @@
-package store
+package jobstore
 
 // This represents the whole store object, postgres opening and closing happened here
 // and then can have multiple other files in this package that handle crud for different things
