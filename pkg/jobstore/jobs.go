@@ -1,43 +1,47 @@
-package store
+package jobstore
 
 import (
 	"context"
 	"fmt"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 )
 
-func jobStatusFromDB(jobStatus string) (replayv1.JobStatus, error) {
+func jobStatusFromDB(jobStatus string) (turnstilev1.Job_ProcessingStatus_Status, error) {
 	switch jobStatus {
-	case "done":
-		return replayv1.JobStatus_JOB_STATUS_DONE, nil
 	case "queued":
-		return replayv1.JobStatus_JOB_STATUS_QUEUED, nil
+		return turnstilev1.Job_ProcessingStatus_STATUS_QUEUED, nil
 	case "running":
-		return replayv1.JobStatus_JOB_STATUS_RUNNING, nil
+		return turnstilev1.Job_ProcessingStatus_STATUS_RUNNING, nil
+	case "succeeded":
+		return turnstilev1.Job_ProcessingStatus_STATUS_SUCCEEDED, nil
 	case "failed":
-		return replayv1.JobStatus_JOB_STATUS_FAILED, nil
+		return turnstilev1.Job_ProcessingStatus_STATUS_FAILED, nil
+	case "cancelled":
+		return turnstilev1.Job_ProcessingStatus_STATUS_CANCELLED, nil
 	default:
-		return replayv1.JobStatus_JOB_STATUS_UNSPECIFIED, fmt.Errorf("unknown jobstatus")
+		return turnstilev1.Job_ProcessingStatus_STATUS_UNSPECIFIED, fmt.Errorf("unknown job status %q", jobStatus)
 	}
 }
 
-func jobStatusToDB(jobStatus replayv1.JobStatus) (string, error) {
+func jobStatusToDB(jobStatus turnstilev1.Job_ProcessingStatus_Status) (string, error) {
 	switch jobStatus {
-	case replayv1.JobStatus_JOB_STATUS_DONE:
-		return "done", nil
-	case replayv1.JobStatus_JOB_STATUS_QUEUED:
+	case turnstilev1.Job_ProcessingStatus_STATUS_QUEUED:
 		return "queued", nil
-	case replayv1.JobStatus_JOB_STATUS_RUNNING:
+	case turnstilev1.Job_ProcessingStatus_STATUS_RUNNING:
 		return "running", nil
-	case replayv1.JobStatus_JOB_STATUS_FAILED:
+	case turnstilev1.Job_ProcessingStatus_STATUS_SUCCEEDED:
+		return "succeeded", nil
+	case turnstilev1.Job_ProcessingStatus_STATUS_FAILED:
 		return "failed", nil
+	case turnstilev1.Job_ProcessingStatus_STATUS_CANCELLED:
+		return "cancelled", nil
 	default:
-		return "unspecified", fmt.Errorf("unknown jobstatus")
+		return "", fmt.Errorf("unknown job status %v", jobStatus)
 	}
 }
 
-func (p *PostgresStore) ClaimJob(ctx context.Context, parserPath string, claimant string, maxRetries int) (*replayv1.Job, error) {
+func (p *PostgresStore) ClaimJob(ctx context.Context, claimant string, maxRetries int) (*turnstilev1.Job, error) {
 	select {
 	case <-ctx.Done():
 		p.logger.Info("context revoked for claim job")
@@ -58,9 +62,8 @@ func (p *PostgresStore) ClaimJob(ctx context.Context, parserPath string, claiman
 			SELECT id
 			FROM jobs
 			WHERE status = 'queued'
-				AND parser_version = $1
 				AND attempts < max_attempts
-				AND attempts < $3
+				AND attempts < $2
 				AND run_after <= NOW()
 			ORDER BY run_after, created_at, id
 			FOR UPDATE SKIP LOCKED
@@ -71,13 +74,12 @@ func (p *PostgresStore) ClaimJob(ctx context.Context, parserPath string, claiman
 			status = 'running',
 			attempts = job.attempts + 1,
 			updated_at = NOW(),
-			locked_by = $2,
+			locked_by = $1,
 			lease_expires_at = NOW() + INTERVAL '5 minutes'
 		FROM candidate
 		WHERE job.id = candidate.id
-		RETURNING job.id, job.video_id, job.status;
+		RETURNING job.id, job.status, job.attempts;
 		`,
-		parserPath,
 		claimant,
 		maxRetries,
 	)
@@ -101,35 +103,40 @@ func (p *PostgresStore) ClaimJob(ctx context.Context, parserPath string, claiman
 
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			p.logger.Info("worker could not select video row from table.")
+			p.logger.Info("could not read claimed job row")
 			return nil, err
 		}
 		return nil, nil // no such row found in the db. basicaly a skip / no op inside the worker
 	}
 
-	var jobId int64
-	var videoId int64
+	var jobUUID string
 	var jobStatus string
+	var attempts int32
 
-	err = rows.Scan(
-		&jobId,
-		&videoId,
+	if err := rows.Scan(
+		&jobUUID,
 		&jobStatus,
-	)
+		&attempts,
+	); err != nil {
+		return nil, err
+	}
 
 	protoStatus, err := jobStatusFromDB(jobStatus)
 	if err != nil {
 		return nil, err
 	}
 
-	return &replayv1.Job{
-		JobId:   jobId,
-		VideoId: videoId,
-		Status:  protoStatus,
+	// TODO: return the spec (script, requirements, ...) too once those columns exist.
+	return &turnstilev1.Job{
+		Uuid: jobUUID,
+		ProcessingStatus: &turnstilev1.Job_ProcessingStatus{
+			Status:   protoStatus,
+			Attempts: attempts,
+		},
 	}, nil
 }
 
-func (p *PostgresStore) MarkJobFailed(ctx context.Context, job *replayv1.Job, errorMessage error) error {
+func (p *PostgresStore) MarkJobFailed(ctx context.Context, job *turnstilev1.Job, errorMessage error) error {
 
 	// now lets go insie the job table and fix this.
 	if err := p.pool.Ping(ctx); err != nil {
@@ -153,7 +160,7 @@ func (p *PostgresStore) MarkJobFailed(ctx context.Context, job *replayv1.Job, er
         RETURNING id;
 		`,
 		errorMessage.Error(),
-		job.GetJobId(),
+		job.GetUuid(),
 	)
 
 	if err != nil {

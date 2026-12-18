@@ -5,14 +5,13 @@ services:
     environment:
       POSTGRES_USER: maanas
       POSTGRES_PASSWORD: maanas
-      POSTGRES_DB: replay
+      POSTGRES_DB: turnstile
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --data-checksums"
     ports:
-      - "${REPLAY_POSTGRES_PORT:-5432}:5432"
+      - "${TURNSTILE_POSTGRES_PORT:-5432}:5432"
     volumes:
-      - replay_postgres_data:/var/lib/postgresql/data
+      - turnstile_postgres_data:/var/lib/postgresql/data
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
-      - ./migrations/debug/900_debug.sql:/docker-entrypoint-initdb.d/900_debug.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -22,4 +21,4 @@ services:
     stop_grace_period: 30s
 
 volumes:
-  replay_postgres_data:
+  turnstile_postgres_data:

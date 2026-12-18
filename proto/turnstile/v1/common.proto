@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package turnstile.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/MaanasTaneja/turnstile/proto/turnstile/v1;turnstilev1";
+
+// TenantMeta scopes a resource to a tenant.
+message TenantMeta {
+  // The tenant namespace that owns the resource.
+  string namespace = 1;
+}
+
+// Meta is generic metadata for any resource.
+message Meta {
+  // Human-readable name.
+  string name = 1;
+
+  // Free-form description.
+  string description = 2;
+
+  // Set by the server.
+  google.protobuf.Timestamp create_time = 3;
+
+  // Set by the server.
+  google.protobuf.Timestamp update_time = 4;
+}
+
+// Request to fetch one resource.
+message GetRequest {
+  TenantMeta tenant_meta = 1;
+
+  // The UUID of the requested resource.
+  string uuid = 2;
+}
+
+// Request to list resources in a tenant.
+message ListRequest {
+  TenantMeta tenant_meta = 1;
+
+  // Filter expression, e.g. "processing_status.status == RUNNING".
+  string filter = 2;
+
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+// Pagination info returned with a list.
+message ListResponse {
+  string next_page_token = 1;
+}
+
+// Request to delete one resource.
+message DeleteRequest {
+  TenantMeta tenant_meta = 1;
+  string uuid = 2;
+}
+
+// Common fields for an update.
+message UpdateRequest {
+  // Which fields of the object to update, e.g. ["processing_status.status"].
+  repeated string update_mask = 1;
+}

@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package turnstile.v1;
+
+import "google/protobuf/timestamp.proto";
+import "turnstile/v1/common.proto";
+
+option go_package = "github.com/MaanasTaneja/turnstile/proto/turnstile/v1;turnstilev1";
+
+// Job is a Python script submitted to run on a jobscheduler pool.
+message Job {
+  // The UUID of the job. Set by the server.
+  string uuid = 1;
+
+  // Jobs belong to a tenant.
+  TenantMeta tenant_meta = 2;
+
+  // Generic metadata.
+  Meta meta = 3;
+
+  // What the user asked to run.
+  Spec spec = 4;
+
+  // Where the job is in its lifecycle. Set by the server; ignored on create.
+  ProcessingStatus processing_status = 5;
+
+  message Spec {
+    // Full Python source, sent inline.
+    string script = 1;
+
+    // pip requirement specs, e.g. "requests==2.32.3".
+    repeated string requirements = 2;
+
+    // argv passed to the script.
+    repeated string args = 3;
+
+    // Pool to run in, e.g. "default", "heavy". Empty means "default".
+    string pool = 4;
+
+    // Kill the script after this long. 0 means the server default.
+    int32 timeout_seconds = 5;
+
+    // Retry budget. 0 means the server default.
+    int32 max_attempts = 6;
+
+    // Retrying a create with the same key returns the same job.
+    string idempotency_key = 7;
+  }
+
+  message ProcessingStatus {
+    enum Status {
+      STATUS_UNSPECIFIED = 0;
+      STATUS_QUEUED = 1;
+      STATUS_RUNNING = 2;
+      STATUS_SUCCEEDED = 3;
+      STATUS_FAILED = 4;
+      STATUS_CANCELLED = 5;
+    }
+
+    Status status = 1;
+
+    // Virtual-clock deadline. Stamped by the controlplane on create;
+    // the jobscheduler picks up the earliest one first.
+    google.protobuf.Timestamp deadline = 2;
+
+    int32 attempts = 3;
+    int32 exit_code = 4;
+    string error_message = 5;
+
+    google.protobuf.Timestamp start_time = 6;
+    google.protobuf.Timestamp completion_time = 7;
+  }
+}
+
+// stdout/stderr for a job. Kept off Job so lists stay small.
+message JobLogs {
+  string uuid = 1;
+  string stdout = 2;
+  string stderr = 3;
+}
+
+message ListJobsResponse {
+  repeated Job objects = 1;
+  ListResponse response = 2;
+}
+
+message UpdateJobRequest {
+  UpdateRequest request = 1;
+  Job object = 2;
+}
+
+// JobService is the CRUD API served by the controlplane.
+service JobService {
+  // Submits a job. The server sets uuid, meta times and processing_status.
+  rpc CreateJob(Job) returns (Job);
+
+  rpc GetJob(GetRequest) returns (Job);
+
+  rpc ListJobs(ListRequest) returns (ListJobsResponse);
+
+  // Cancel = update processing_status.status to CANCELLED.
+  rpc UpdateJob(UpdateJobRequest) returns (Job);
+
+  rpc DeleteJob(DeleteRequest) returns (Job);
+
+  // Not CRUD, but needed for the CLI.
+  rpc GetJobLogs(GetRequest) returns (JobLogs);
+}

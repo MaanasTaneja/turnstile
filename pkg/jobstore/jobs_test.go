@@ -1,4 +1,4 @@
-package store
+package jobstore
 
 import (
 	"context"
@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func newJobTestStore(t *testing.T) (context.Context, *pgxpool.Pool, *PostgresStore) {
 	t.Helper()
 
-	databaseURL := os.Getenv("REPLAY_TEST_DATABASE_URL")
+	databaseURL := os.Getenv("TURNSTILE_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		databaseURL = "postgres://maanas:maanas@localhost:5432/replay?sslmode=disable"
+		databaseURL = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -42,40 +42,6 @@ func newJobTestStore(t *testing.T) (context.Context, *pgxpool.Pool, *PostgresSto
 	return ctx, pool, New(logger, pool)
 }
 
-func insertJobTestVideo(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int64 {
-	t.Helper()
-
-	var videoID int64
-	err := pool.QueryRow(
-		ctx,
-		`
-		INSERT INTO videos (
-			storage_uri,
-			status,
-			original_filename,
-			content_type,
-			stored_bytes,
-			sha256
-		)
-		VALUES ($1, 'uploaded', 'job-test.mp4', 'video/mp4', 123, $2)
-		RETURNING id
-		`,
-		fmt.Sprintf("test://job-video/%d", time.Now().UnixNano()),
-		fmt.Sprintf("job-test-sha-%d", time.Now().UnixNano()),
-	).Scan(&videoID)
-	if err != nil {
-		t.Fatalf("create test video: %v", err)
-	}
-
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cleanupCancel()
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM videos WHERE id = $1`, videoID)
-	})
-
-	return videoID
-}
-
 func TestClaimJob(t *testing.T) {
 	ctx, pool, store := newJobTestStore(t)
 
@@ -87,23 +53,14 @@ func TestClaimJob(t *testing.T) {
 		t.Skipf("database contains %d queued job(s); refusing to claim non-test work", queuedJobs)
 	}
 
-	videoID := insertJobTestVideo(t, ctx, pool)
-
-	var jobID int64
+	var jobID string
 	err := pool.QueryRow(
 		ctx,
 		`
-		INSERT INTO jobs (
-			video_id,
-			status,
-			idempotency_key,
-			parser_version,
-			settings_hash
-		)
-		VALUES ($1, 'queued', $2, 'test-parser', 'test-settings')
+		INSERT INTO jobs (status, idempotency_key)
+		VALUES ('queued', $1)
 		RETURNING id
 		`,
-		videoID,
 		fmt.Sprintf("claim-job-test-%d", time.Now().UnixNano()),
 	).Scan(&jobID)
 	if err != nil {
@@ -117,21 +74,18 @@ func TestClaimJob(t *testing.T) {
 	})
 
 	const claimant = "jobs-test-worker"
-	job, err := store.ClaimJob(ctx, "test-parser", claimant, 3)
+	job, err := store.ClaimJob(ctx, claimant, 3)
 	if err != nil {
 		t.Fatalf("claim job: %v", err)
 	}
 	if job == nil {
 		t.Fatal("expected claimed job, got nil")
 	}
-	if job.GetJobId() != jobID {
-		t.Errorf("job id: got %d, want %d", job.GetJobId(), jobID)
+	if job.GetUuid() != jobID {
+		t.Errorf("job id: got %s, want %s", job.GetUuid(), jobID)
 	}
-	if job.GetVideoId() != videoID {
-		t.Errorf("video id: got %d, want %d", job.GetVideoId(), videoID)
-	}
-	if job.GetStatus() != replayv1.JobStatus_JOB_STATUS_RUNNING {
-		t.Errorf("status: got %s, want %s", job.GetStatus(), replayv1.JobStatus_JOB_STATUS_RUNNING)
+	if got := job.GetProcessingStatus().GetStatus(); got != turnstilev1.Job_ProcessingStatus_STATUS_RUNNING {
+		t.Errorf("status: got %s, want %s", got, turnstilev1.Job_ProcessingStatus_STATUS_RUNNING)
 	}
 
 	var status, lockedBy string
@@ -165,26 +119,20 @@ func TestClaimJob(t *testing.T) {
 
 func TestMarkJobFailed(t *testing.T) {
 	ctx, pool, store := newJobTestStore(t)
-	videoID := insertJobTestVideo(t, ctx, pool)
-
-	var jobID int64
+	var jobID string
 	err := pool.QueryRow(
 		ctx,
 		`
 		INSERT INTO jobs (
-			video_id,
 			status,
 			idempotency_key,
-			parser_version,
-			settings_hash,
 			attempts,
 			locked_by,
 			lease_expires_at
 		)
-		VALUES ($1, 'running', $2, 'test-parser', 'test-settings', 1, 'jobs-test-worker', NOW() + INTERVAL '5 minutes')
+		VALUES ('running', $1, 1, 'jobs-test-worker', NOW() + INTERVAL '5 minutes')
 		RETURNING id
 		`,
-		videoID,
 		fmt.Sprintf("fail-job-test-%d", time.Now().UnixNano()),
 	).Scan(&jobID)
 	if err != nil {
@@ -197,8 +145,13 @@ func TestMarkJobFailed(t *testing.T) {
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM jobs WHERE id = $1`, jobID)
 	})
 
-	job := &replayv1.Job{JobId: jobID, VideoId: videoID, Status: replayv1.JobStatus_JOB_STATUS_RUNNING}
-	wantMessage := "parser exited unsuccessfully"
+	job := &turnstilev1.Job{
+		Uuid: jobID,
+		ProcessingStatus: &turnstilev1.Job_ProcessingStatus{
+			Status: turnstilev1.Job_ProcessingStatus_STATUS_RUNNING,
+		},
+	}
+	wantMessage := "script exited unsuccessfully"
 	if err := store.MarkJobFailed(ctx, job, errors.New(wantMessage)); err != nil {
 		t.Fatalf("mark job failed: %v", err)
 	}
