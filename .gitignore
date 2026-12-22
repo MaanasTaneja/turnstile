@@ -7,3 +7,6 @@
 *.test
 *.out
 .DS_Store
+
+# Local editor settings
+.vscode/

@@ -17,7 +17,7 @@ turnstilectl ──gRPC──> controlplane ──> PostgreSQL <── jobschedu
 | `jobscheduler` | Claims the queued job with the earliest deadline, prepares a venv for its requirements, runs the script, records the result. Runs N scripts concurrently. |
 | PostgreSQL | The only thing the control plane and scheduler share. Jobs are claimed with `FOR UPDATE SKIP LOCKED`, so many schedulers can run safely side by side. |
 
-A job moves through `QUEUED → RUNNING → SUCCEEDED | FAILED | CANCELLED`. Running jobs hold a lease; if a scheduler dies, the job can be reclaimed once its lease expires.
+A job moves through `QUEUED → RUNNING → SUCCEEDED | FAILED`. Running jobs hold a lease; if a scheduler dies, the job can be reclaimed once its lease expires.
 
 ## Repository layout
 

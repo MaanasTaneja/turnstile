@@ -45,11 +45,6 @@ func (s *Server) ListJobs(ctx context.Context, req *turnstilev1.ListRequest) (*t
 	return nil, status.Error(codes.Unimplemented, "ListJobs not implemented")
 }
 
-// UpdateJob is how a job gets cancelled (processing_status.status = CANCELLED).
-func (s *Server) UpdateJob(ctx context.Context, req *turnstilev1.UpdateJobRequest) (*turnstilev1.Job, error) {
-	return nil, status.Error(codes.Unimplemented, "UpdateJob not implemented")
-}
-
 func (s *Server) DeleteJob(ctx context.Context, req *turnstilev1.DeleteRequest) (*turnstilev1.Job, error) {
 	return nil, status.Error(codes.Unimplemented, "DeleteJob not implemented")
 }

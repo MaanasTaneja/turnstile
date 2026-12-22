@@ -39,10 +39,14 @@ message GetRequest {
 message ListRequest {
   TenantMeta tenant_meta = 1;
 
-  // Filter expression, e.g. "processing_status.status == RUNNING".
-  string filter = 2;
+  // Removed: a free-form filter expression.
+  reserved 2;
+  reserved "filter";
 
+  // Max items to return. 0 means the server default; the server caps it.
   int32 page_size = 3;
+
+  // next_page_token from the previous response. Empty means the first page.
   string page_token = 4;
 }
 
@@ -57,8 +61,3 @@ message DeleteRequest {
   string uuid = 2;
 }
 
-// Common fields for an update.
-message UpdateRequest {
-  // Which fields of the object to update, e.g. ["processing_status.status"].
-  repeated string update_mask = 1;
-}

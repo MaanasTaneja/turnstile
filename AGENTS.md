@@ -13,7 +13,7 @@ turnstilectl -> controlplane (gRPC JobService) -> PostgreSQL <- jobscheduler -> 
 - `services/turnstilectl` is the CLI client.
 - The control plane and scheduler never call each other. They coordinate only through rows in PostgreSQL.
 
-The lifecycle is `QUEUED -> RUNNING -> SUCCEEDED | FAILED | CANCELLED`.
+The lifecycle is `QUEUED -> RUNNING -> SUCCEEDED | FAILED`.
 
 ## Layout
 

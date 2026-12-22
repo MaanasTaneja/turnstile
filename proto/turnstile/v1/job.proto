@@ -54,7 +54,10 @@ message Job {
       STATUS_RUNNING = 2;
       STATUS_SUCCEEDED = 3;
       STATUS_FAILED = 4;
-      STATUS_CANCELLED = 5;
+
+      // Removed: cancellation is not supported.
+      reserved 5;
+      reserved "STATUS_CANCELLED";
     }
 
     Status status = 1;
@@ -84,11 +87,6 @@ message ListJobsResponse {
   ListResponse response = 2;
 }
 
-message UpdateJobRequest {
-  UpdateRequest request = 1;
-  Job object = 2;
-}
-
 // JobService is the CRUD API served by the controlplane.
 service JobService {
   // Submits a job. The server sets uuid, meta times and processing_status.
@@ -97,9 +95,6 @@ service JobService {
   rpc GetJob(GetRequest) returns (Job);
 
   rpc ListJobs(ListRequest) returns (ListJobsResponse);
-
-  // Cancel = update processing_status.status to CANCELLED.
-  rpc UpdateJob(UpdateJobRequest) returns (Job);
 
   rpc DeleteJob(DeleteRequest) returns (Job);
 

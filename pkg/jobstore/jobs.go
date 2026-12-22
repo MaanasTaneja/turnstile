@@ -17,8 +17,6 @@ func jobStatusFromDB(jobStatus string) (turnstilev1.Job_ProcessingStatus_Status,
 		return turnstilev1.Job_ProcessingStatus_STATUS_SUCCEEDED, nil
 	case "failed":
 		return turnstilev1.Job_ProcessingStatus_STATUS_FAILED, nil
-	case "cancelled":
-		return turnstilev1.Job_ProcessingStatus_STATUS_CANCELLED, nil
 	default:
 		return turnstilev1.Job_ProcessingStatus_STATUS_UNSPECIFIED, fmt.Errorf("unknown job status %q", jobStatus)
 	}
@@ -34,8 +32,6 @@ func jobStatusToDB(jobStatus turnstilev1.Job_ProcessingStatus_Status) (string, e
 		return "succeeded", nil
 	case turnstilev1.Job_ProcessingStatus_STATUS_FAILED:
 		return "failed", nil
-	case turnstilev1.Job_ProcessingStatus_STATUS_CANCELLED:
-		return "cancelled", nil
 	default:
 		return "", fmt.Errorf("unknown job status %v", jobStatus)
 	}

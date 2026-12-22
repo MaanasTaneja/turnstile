@@ -3,7 +3,7 @@ BEGIN;
 CREATE TABLE jobs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     status TEXT NOT NULL CHECK (
-        status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')
+        status IN ('queued', 'running', 'succeeded', 'failed')
     ),
     idempotency_key TEXT UNIQUE,
 
@@ -22,7 +22,7 @@ CREATE TABLE jobs (
     CHECK (attempts <= max_attempts),
     CHECK ((locked_by IS NULL) = (lease_expires_at IS NULL)),
     CHECK (
-        (status IN ('succeeded', 'failed', 'cancelled') AND completed_at IS NOT NULL)
+        (status IN ('succeeded', 'failed') AND completed_at IS NOT NULL)
         OR
         (status IN ('queued', 'running') AND completed_at IS NULL)
     )
