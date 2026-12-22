@@ -18,6 +18,11 @@ type DataStore interface {
 	// All operations here are going to be exposed to the grpc server, capiche?
 	// through server.store.UpsertVideo() bascially.
 
+	// this is the interface bascially
+	// if you want to add more stores in the backend
+	// just make a new folder mongostore and have that, that mongo store should have its own
+	// caching layer or whateever inside
+
 	// Video Operations
 	UpsertVideo(ctx context.Context, video *replayv1.Video) (int, error)
 	DeleteVideo(ctx context.Context, id int64) (int, error)

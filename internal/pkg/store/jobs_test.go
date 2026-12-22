@@ -236,3 +236,175 @@ func TestMarkJobFailed(t *testing.T) {
 		t.Error("expected lock and lease to be cleared")
 	}
 }
+
+func TestFindOrCreateParseJob(t *testing.T) {
+	ctx, pool, store := newJobTestStore(t)
+	videoID := insertJobTestVideo(t, ctx, pool)
+	idempotencyKey := fmt.Sprintf("find-create-job-test-%d", time.Now().UnixNano())
+
+	first, err := store.FindOrCreateParseJob(
+		ctx,
+		videoID,
+		idempotencyKey,
+		"test-parser",
+		"test-settings",
+	)
+	if err != nil {
+		t.Fatalf("create parse job: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM jobs WHERE id = $1`, first.GetJobId())
+	})
+
+	if first.GetVideoId() != videoID {
+		t.Errorf("video id: got %d, want %d", first.GetVideoId(), videoID)
+	}
+	if first.GetStatus() != replayv1.JobStatus_JOB_STATUS_QUEUED {
+		t.Errorf("status: got %s, want %s", first.GetStatus(), replayv1.JobStatus_JOB_STATUS_QUEUED)
+	}
+
+	second, err := store.FindOrCreateParseJob(
+		ctx,
+		videoID,
+		idempotencyKey,
+		"test-parser",
+		"test-settings",
+	)
+	if err != nil {
+		t.Fatalf("find existing parse job: %v", err)
+	}
+
+	if second.GetJobId() != first.GetJobId() {
+		t.Errorf("job id: got %d, want %d", second.GetJobId(), first.GetJobId())
+	}
+
+	var count int
+	if err := pool.QueryRow(
+		ctx,
+		`SELECT COUNT(*) FROM jobs WHERE idempotency_key = $1`,
+		idempotencyKey,
+	).Scan(&count); err != nil {
+		t.Fatalf("count idempotent jobs: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("job count: got %d, want 1", count)
+	}
+}
+
+func TestGetJobByID(t *testing.T) {
+	ctx, pool, store := newJobTestStore(t)
+	videoID := insertJobTestVideo(t, ctx, pool)
+
+	created, err := store.FindOrCreateParseJob(
+		ctx,
+		videoID,
+		fmt.Sprintf("get-job-test-%d", time.Now().UnixNano()),
+		"test-parser",
+		"test-settings",
+	)
+	if err != nil {
+		t.Fatalf("create parse job: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM jobs WHERE id = $1`, created.GetJobId())
+	})
+
+	got, err := store.GetJobByID(ctx, created.GetJobId())
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if got == nil {
+		t.Fatal("expected job, got nil")
+	}
+	if got.GetJobId() != created.GetJobId() {
+		t.Errorf("job id: got %d, want %d", got.GetJobId(), created.GetJobId())
+	}
+	if got.GetVideoId() != videoID {
+		t.Errorf("video id: got %d, want %d", got.GetVideoId(), videoID)
+	}
+	if got.GetStatus() != replayv1.JobStatus_JOB_STATUS_QUEUED {
+		t.Errorf("status: got %s, want %s", got.GetStatus(), replayv1.JobStatus_JOB_STATUS_QUEUED)
+	}
+}
+
+func TestFindLatestSuccessfulJob(t *testing.T) {
+	ctx, pool, store := newJobTestStore(t)
+	videoID := insertJobTestVideo(t, ctx, pool)
+	baseKey := fmt.Sprintf("latest-job-test-%d", time.Now().UnixNano())
+
+	var olderJobID int64
+	if err := pool.QueryRow(
+		ctx,
+		`
+		INSERT INTO jobs (
+			video_id,
+			status,
+			idempotency_key,
+			parser_version,
+			settings_hash,
+			completed_at
+		)
+		VALUES ($1, 'done', $2, 'test-parser', 'test-settings', NOW() - INTERVAL '1 hour')
+		RETURNING id
+		`,
+		videoID,
+		baseKey+"-older",
+	).Scan(&olderJobID); err != nil {
+		t.Fatalf("create older completed job: %v", err)
+	}
+
+	var latestJobID int64
+	if err := pool.QueryRow(
+		ctx,
+		`
+		INSERT INTO jobs (
+			video_id,
+			status,
+			idempotency_key,
+			parser_version,
+			settings_hash,
+			completed_at
+		)
+		VALUES ($1, 'done', $2, 'test-parser', 'test-settings', NOW())
+		RETURNING id
+		`,
+		videoID,
+		baseKey+"-latest",
+	).Scan(&latestJobID); err != nil {
+		t.Fatalf("create latest completed job: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		_, _ = pool.Exec(
+			cleanupCtx,
+			`DELETE FROM jobs WHERE id = $1 OR id = $2`,
+			olderJobID,
+			latestJobID,
+		)
+	})
+
+	job, err := store.FindLatestSuccessfulJob(ctx, videoID)
+	if err != nil {
+		t.Fatalf("find latest successful job: %v", err)
+	}
+	if job == nil {
+		t.Fatal("expected successful job, got nil")
+	}
+	if job.GetJobId() != latestJobID {
+		t.Errorf("job id: got %d, want %d", job.GetJobId(), latestJobID)
+	}
+	if job.GetVideoId() != videoID {
+		t.Errorf("video id: got %d, want %d", job.GetVideoId(), videoID)
+	}
+	if job.GetStatus() != replayv1.JobStatus_JOB_STATUS_DONE {
+		t.Errorf("status: got %s, want %s", job.GetStatus(), replayv1.JobStatus_JOB_STATUS_DONE)
+	}
+}

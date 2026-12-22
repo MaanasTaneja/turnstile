@@ -9,8 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	replaystore "github.com/MaanasTaneja/replay/internal/store"
+	replaystore "github.com/MaanasTaneja/replay/internal/pkg/store"
 	replayv1 "github.com/MaanasTaneja/replay/v1/gen"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,6 +20,7 @@ type Store interface {
 	MarkJobFailed(ctx context.Context, job *replayv1.Job, errorMessage error) error
 
 	GetVideoByID(ctx context.Context, id int64) (*replayv1.Video, error)
+	CommitParseResult(ctx context.Context, job *replayv1.Job, shots []*replayv1.Shot) error
 }
 
 // so the paradigm i am going with here, is going to be pretty simple
@@ -29,6 +31,8 @@ type Store interface {
 func main() {
 	// here i need an argument as well that points to the parser scrupt and a verison
 	parserBackend := flag.String("parser", "", "point to a parser python script")
+	yamlConfigPath := flag.String("config", "", "point to a config path for provisioning")
+	concurrency := flag.Int("concurrency", 1, "concurrency limit of this worker")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -52,8 +56,25 @@ func main() {
 		os.Exit(1)
 	}
 
+	workerUUID := uuid.NewString()
+
 	workerStore := replaystore.New(logger, postgresPool)
-	worker := NewReplayWorker(workerStore, logger, *parserBackend)
+	toolchain := NewPythonToolChain(logger, workerUUID)
+	// proivisn the tol chain and then provide it to the worker
+
+	_, err = toolchain.Provision(signalCtx, *yamlConfigPath)
+	if err != nil {
+		// youre done bro..
+		logger.Error("toolchain could not be proviosned fro worker")
+		os.Exit(-1)
+	}
+
+	worker := NewReplayWorker(workerStore, logger, toolchain, *parserBackend)
+
+	worker.run(signalCtx, cancel, *concurrency)
+
+	logger.Info("worker ends")
+	os.Exit(0)
 
 }
 

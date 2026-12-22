@@ -32,6 +32,7 @@ func New(logger *slog.Logger, connPool *pgxpool.Pool) *PostgresStore {
 
 // Return the table columns
 func (p *PostgresStore) listTableColumns(ctx context.Context, table string, exclusionList []string) ([]string, error) {
+
 	if err := p.pool.Ping(ctx); err != nil {
 		p.logger.Error("postgres not available", "error", err)
 		return nil, err

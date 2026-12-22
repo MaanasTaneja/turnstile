@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +25,8 @@ import (
 const _maxTolerableErrors = 4
 const window = 4 * time.Second // 4 seconds.
 const _maxRetries = 3
+
+var _filepathRegex = regexp.MustCompile(`(?:~|\.{1,2})?(?:/[^/\x00\s]+)+/?`)
 
 type ReplayWorker struct {
 	workerId string // each worker process gets a uuid, so when it provisions it doesnt
@@ -88,10 +94,70 @@ func copyFile(srcPath string, dstPath string) error {
 	return nil // file should be copied by this point.
 }
 
-func getJobVideo(job *replayv1.Job) {
+func streamVideo() error {
+	return nil
+}
+
+func (r *ReplayWorker) materalizeJobVideo(ctx context.Context, job *replayv1.Job) (string, error) {
 	// this hsoul dget video, get the storage uri. (here is where the microsevcie grpc model helps us out,
 	// we can just make rpc calls to get video! and not have to manually roll a query http request ykwim!)
-	return
+	video, err := r.store.GetVideoByID(ctx, job.GetVideoId())
+	if err != nil {
+		r.logger.Error("could not fetch video for job", "error", err)
+		return "", err
+	}
+
+	type uriScheme struct {
+		full     string
+		backend  string
+		path     string
+		filename string
+	}
+
+	uri := func(uri string) uriScheme {
+		parts := strings.Split(video.GetStorageUri(), "://")
+		return uriScheme{
+			full:     uri,
+			backend:  parts[0],
+			path:     parts[1],
+			filename: parts[len(parts)-1],
+		}
+	}(video.GetStorageUri())
+
+	// now once we haev uri we can switch case on this bithc
+
+	switch uri.backend {
+
+	case "file":
+		// in this case we simply jsut copy local file to wokrer space. (this is case of lcoal execution of apiserver)
+		// copy this to toolchain directory basically thats it, there only we willl have the python interpertor and shit.
+		if err := copyFile(uri.path, fmt.Sprintf("%s/%s", r.toolChain.GetToolChainDirectory(), uri.filename)); err != nil {
+			// this shit is fatal
+			r.logger.Error("could not copy/materalize the video file, this shit is fatal", "error", err)
+			return fmt.Sprintf("%s/%s", r.toolChain.GetToolChainDirectory(), uri.filename), err
+		}
+		return "", nil // job video has been materalized.
+	case "s3":
+		// // here we have to stream shit from s3 basically. this is once the worker is deployed.
+		// // here we might have to sue the full uri
+		// storageURL, err := url.Parse(uri.full)
+		// if err != nil {
+		// 	r.logger.Error("could not parse storage uri, this shit is fatal", "error", err)
+		// 	return err
+		// }
+
+		// bucket := storageURL.Host
+		// key := strings.TrimPrefix(storageURL.Path, "/")
+
+		// result, err := s3Client.GetObject()
+		// ill implment this s3 shit later. or like i said very eloquently below.. fuck off.
+
+	case "https":
+		// fuck off.
+
+	}
+
+	return "", nil
 }
 
 func (r *ReplayWorker) run(ctx context.Context, ctxCancel context.CancelFunc, concurrency int) {
@@ -313,7 +379,128 @@ func (r *ReplayWorker) parseVideo(ctx context.Context, job *replayv1.Job) error 
 	// on api server where its runnig (local mode, s3 provided or some other clud backend provided)
 	// and it will create  a video record accrdinfly with that storage uri.
 
-	cmd := exec.CommandContext(ctx, "python3", "")
+	// okay so there has to be an s3 setup, since we need to extract shit direct from s3. or rn keep local.
+
+	videoPath, err := r.materalizeJobVideo(ctx, job)
+	if err != nil {
+		// fatal
+		return fmt.Errorf("could not materalize video into worker toolchain.")
+	}
+
+	// now we can execute the command finally, since toolchain is done and so is the video here
+	// pipe result out here ? it shoudl return a json file path? (that it will create inside?)
+	// or i could pipe the whole result here but it may be too long and can stack overflow?
+	// might be better to write to a file?
+
+	cmd := exec.CommandContext(ctx, r.toolChain.GetToolChainInterpreterPath(), fmt.Sprintf("--video %s", videoPath))
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("could not open out pipe for script run")
+	}
+
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return fmt.Errorf("could not open err pipe for script run")
+	}
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("could not launch the parsing script")
+	}
+
+	// i should probably drain both the pipes concurrently and then cmd.wait()
+
+	var out []string
+	var errs []string
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		outScanner := bufio.NewScanner(stdout)
+
+		for outScanner.Scan() {
+			out = append(out, outScanner.Text())
+		}
+
+	}()
+
+	go func() {
+		defer wg.Done()
+		errScanner := bufio.NewScanner(stderr)
+
+		for errScanner.Scan() {
+			errs = append(errs, errScanner.Text())
+		}
+
+	}()
+
+	waitErr := cmd.Wait()
+
+	wg.Wait()
+
+	if waitErr != nil {
+		return fmt.Errorf("script ended early for some reason,")
+	}
+
+	// now out should have all the outputs? or should recieve the json file fro the python parser
+
+	outputJsonFile := _filepathRegex.FindString(strings.Join(out, ""))
+	if outputJsonFile == "" {
+		// parser didnt generate a file? not possible
+		return fmt.Errorf("parser didnt make a file the fuck?")
+	}
+	// block until everything is drained.
+	// upsertShots() here after json loaded we must upsert shots to the db finally (back)
+
+	// read this file and then unmarshal to a structure that describes a bunch of shots
+
+	// then we can upsert these bitches into postgres and we are finally done with the workrer process.
+
+	// and then i gotta finish this, since thisis bascially the last part of the entire main project
+	// once this is all working that means the whole system works, then setup replay ctl to work with this and call these commands
+	// and thats it!
+	// then search will be made in the apiserver only, which would be a much cooler thing to work on but infra is done!
+	// oh replay would be so cool man.. it would be so fucking cool
+	// ill also make it, somehow, perhaps i could make it pipe json itself through python
+	// i shoudl do tht. actally since i coudl upsert shots as soon as they come? or cahce them here?
+	// atleasy i woulnt have to like do stpid file loading which is slow.
+
+	// okay remember so what i was doing is the std out wil have the file path
+	// that we will read. and then we will read the json file, and generate a bunch of shots. and thren upsert the shots thats it.
+	// once this is done, then only will i be able to get to the fun stuff that is the searhc. holy shit this took long as fuck.
+
+	fileBytes, err := os.ReadFile(outputJsonFile)
+	if err != nil {
+		return fmt.Errorf("could not read the parsed generated shots file.")
+	}
+
+	var rawShots []json.RawMessage
+	if err := json.Unmarshal(fileBytes, &rawShots); err != nil {
+		return fmt.Errorf("unmarshal shots %w", err)
+	}
+
+	shots := make([]*replayv1.Shot, 0, len(rawShots))
+
+	for i := range rawShots {
+		shot := &replayv1.Shot{}
+
+		if err := json.Unmarshal(rawShots[i], shot); err != nil {
+			return fmt.Errorf("unmarshal shots %d: %w", i, err)
+		}
+
+		shots = append(shots, shot)
+	}
+
+	// might need an interop layer between proto messages and our data models? perhaps no i dont need it right now
+	// this should do the trick i dont need ot think too much here, fuck everythign esle. whateer i dont care.
+
+	// now upsert and end mark job as complete
+
+	if err := r.store.CommitParseResult(ctx, job, shots); err != nil {
+		return fmt.Errorf("failed in committing shots to db and/or marking as job sucessful")
+	}
 
 	return nil
 }

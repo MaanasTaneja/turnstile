@@ -21,7 +21,7 @@ type YamlPythonConfig struct {
 }
 
 type ToolChain interface {
-	Provision(yamlConfigPath string) (string, error)
+	Provision(ctx context.Context, yamlConfigPath string) (string, error)
 	GetToolChainInterpreterPath() string
 	GetToolChainDirectory() string
 }
