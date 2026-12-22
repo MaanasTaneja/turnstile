@@ -1,5 +1,13 @@
 BEGIN;
 
+-- Tenants are seeded by hand (see 002_seed_tenants.sql); there is no tenant API.
+CREATE TABLE tenants (
+    namespace TEXT PRIMARY KEY,
+    -- Scheduling weight. A job's virtual-clock cost is divided by its tenant's share.
+    share INTEGER NOT NULL DEFAULT 1 CHECK (share > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE jobs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     status TEXT NOT NULL CHECK (
@@ -8,7 +16,7 @@ CREATE TABLE jobs (
     idempotency_key TEXT UNIQUE,
 
     -- Tenant and metadata.
-    namespace TEXT NOT NULL DEFAULT 'default',
+    namespace TEXT NOT NULL DEFAULT 'default' REFERENCES tenants (namespace),
     name TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
 
@@ -46,9 +54,14 @@ CREATE TABLE jobs (
     )
 );
 
+-- ClaimJob: the queued job with the earliest deadline.
 CREATE INDEX jobs_queued_claim_idx
-    ON jobs (run_after, created_at, id)
+    ON jobs (deadline, id)
     WHERE status = 'queued';
+
+-- ListJobs: a tenant's jobs in deadline order, keyset-paginated on (deadline, id).
+CREATE INDEX jobs_namespace_deadline_idx
+    ON jobs (namespace, deadline, id);
 
 CREATE INDEX jobs_expired_lease_idx
     ON jobs (lease_expires_at)

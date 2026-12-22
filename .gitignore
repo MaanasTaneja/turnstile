@@ -10,3 +10,6 @@
 
 # Local editor settings
 .vscode/
+
+# Personal working notes
+/PLAN.md
