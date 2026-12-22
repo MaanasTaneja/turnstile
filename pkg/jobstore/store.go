@@ -9,35 +9,30 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/MaanasTaneja/turnstile/pkg/postgres"
 )
 
-type PostgresStore struct {
+type Store struct {
 	// we should store the connection pool here
 	// in each function wehre we require to use the db, acquire a connection
 	// defer releasing it from the pool itself once pool is initialized.
 	// a pool is a cachebility mechanism, if an already existing conneciton to db exists
 	// we should reuse that, lik emultiple handles instead of creating new conns
-	pool   *pgxpool.Pool
+	db     *postgres.Postgres
 	logger *slog.Logger
 }
 
-func New(logger *slog.Logger, connPool *pgxpool.Pool) *PostgresStore {
+func New(logger *slog.Logger, db *postgres.Postgres) *Store {
 	// Build and return a postgres store.
-	return &PostgresStore{
+	return &Store{
 		logger: logger,
-		pool:   connPool,
+		db:     db,
 	}
 }
 
 // Return the table columns
-func (p *PostgresStore) listTableColumns(ctx context.Context, table string, exclusionList []string) ([]string, error) {
-	if err := p.pool.Ping(ctx); err != nil {
-		p.logger.Error("postgres not available", "error", err)
-		return nil, err
-	}
-
-	rows, err := p.pool.Query(
+func (p *Store) listTableColumns(ctx context.Context, table string, exclusionList []string) ([]string, error) {
+	rows, err := p.db.Pool.Query(
 		ctx,
 		`
 		SELECT column_name

@@ -12,12 +12,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/MaanasTaneja/turnstile/pkg/jobstore"
+	"github.com/MaanasTaneja/turnstile/pkg/postgres"
 	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/MaanasTaneja/turnstile/services/controlplane/server"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 )
 
@@ -38,47 +37,6 @@ func main() {
 		os.Exit(1)
 	}
 
-}
-
-func initPostgresPool(ctx context.Context, logger *slog.Logger, connString string) (*pgxpool.Pool, error) {
-	// Create pg pool config. I will hardcode the config here but we can later have it load from a file.
-	// Pass the same logger inside this thing.
-	const (
-		defaultMaxConns          = int32(25)
-		defaultMinConns          = int32(5)
-		defaultMaxConnLifetime   = time.Hour
-		defaultMinConnLifetime   = 30 * time.Minute
-		defaultMaxConnIdleTime   = 15 * time.Minute // cap idle connections to 15 minutes. to save db memory.
-		defaultHealthCheckPeriod = time.Minute
-		defaultConnectTimeout    = time.Second * 5
-	)
-
-	config, err := pgxpool.ParseConfig(connString)
-	if err != nil {
-		logger.Error("could not parse postgres pool config", "error", err)
-		return nil, err
-	}
-
-	config.MaxConns = defaultMaxConns
-	config.MaxConnLifetime = defaultMaxConnLifetime
-	config.HealthCheckPeriod = defaultHealthCheckPeriod
-	config.MinConns = defaultMinConns
-	config.ConnConfig.ConnectTimeout = defaultConnectTimeout
-
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		logger.Error("could not create postgres connection pool", "error", err)
-		return nil, err
-	}
-
-	// Ping pool and attempt to connect
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		logger.Error("pool ping failed!", "error", err)
-		return nil, err
-	}
-
-	return pool, nil
 }
 
 func run() error {
@@ -106,7 +64,9 @@ func run() error {
 		pgConnString = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
 	}
 
-	pgPool, err := initPostgresPool(signalCtx, logger, pgConnString)
+	dbConfig := postgres.DefaultConfig()
+	dbConfig.ApplicationName = "controlplane"
+	db, err := postgres.New(signalCtx, pgConnString, dbConfig, logger)
 	if err != nil {
 		logger.Error("pg pool was not initialized", "error", err)
 		return fmt.Errorf("pg pool was not initialized: %w", err)
@@ -121,9 +81,9 @@ func run() error {
 	grpcServer := grpc.NewServer()
 
 	// Create postgres database object
-	postgresStore := jobstore.New(logger, pgPool)
+	jobStore := jobstore.New(logger, db)
 
-	handler := server.New(logger, postgresStore)
+	handler := server.New(logger, jobStore)
 
 	turnstilev1.RegisterJobServiceServer(grpcServer, handler)
 
@@ -133,8 +93,8 @@ func run() error {
 	go func() {
 		<-signalCtx.Done() // if singal cuaght the ctrl c or sig term, we close this context and we get an out from this channel
 		// basically we stop blocking and can now go into graceful stop.
-		pgPool.Close() // Close pool on ctrl-c
-		grpcServer.GracefulStop()
+		grpcServer.GracefulStop() // let in-flight requests finish first...
+		db.Pool.Close()           // ...then close the pool they were using
 	}()
 
 	logger.Info("turnstile control plane listening", "address", address)

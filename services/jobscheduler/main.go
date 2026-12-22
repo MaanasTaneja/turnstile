@@ -7,11 +7,10 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/MaanasTaneja/turnstile/pkg/jobstore"
+	"github.com/MaanasTaneja/turnstile/pkg/postgres"
 	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store interface {
@@ -43,15 +42,17 @@ func main() {
 		pgConnString = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
 	}
 
-	postgresPool, err := initPostgresPool(signalCtx, logger, pgConnString)
+	dbConfig := postgres.DefaultConfig()
+	dbConfig.ApplicationName = "jobscheduler"
+	db, err := postgres.New(signalCtx, pgConnString, dbConfig, logger)
 	if err != nil {
 		logger.Error("pg pool was not initialized", "error", err)
 		os.Exit(1)
 	}
 
-	defer postgresPool.Close()
+	defer db.Pool.Close()
 
-	workerStore := jobstore.New(logger, postgresPool)
+	workerStore := jobstore.New(logger, db)
 	// TODO: toolchains are per job now (each job brings its own requirements),
 	// so this shared one is only a placeholder until runJob provisions per job.
 	toolChain := NewPythonToolChain(logger, "toolchain")
@@ -63,42 +64,4 @@ func main() {
 	logger.Info("turnstile jobscheduler started", "concurrency", *concurrency)
 	worker.run(workCtx, cancelWork, *concurrency)
 
-}
-
-func initPostgresPool(ctx context.Context, logger *slog.Logger, connString string) (*pgxpool.Pool, error) {
-	const (
-		defaultMaxConns          = int32(25)
-		defaultMinConns          = int32(5)
-		defaultMaxConnLifetime   = time.Hour
-		defaultMinConnLifetime   = 30 * time.Minute
-		defaultMaxConnIdleTime   = 15 * time.Minute // cap idle connections to 15 minutes. to save db memory.
-		defaultHealthCheckPeriod = time.Minute
-		defaultConnectTimeout    = time.Second * 5
-	)
-
-	config, err := pgxpool.ParseConfig(connString)
-	if err != nil {
-		logger.Error("could not parse postgres pool config", "error", err)
-		return nil, err
-	}
-
-	config.MaxConns = defaultMaxConns
-	config.MaxConnLifetime = defaultMaxConnLifetime
-	config.HealthCheckPeriod = defaultHealthCheckPeriod
-	config.MinConns = defaultMinConns
-	config.ConnConfig.ConnectTimeout = defaultConnectTimeout
-
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		logger.Error("could not create postgres connection pool", "error", err)
-		return nil, err
-	}
-
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		logger.Error("pool ping failed!", "error", err)
-		return nil, err
-	}
-
-	return pool, nil
 }

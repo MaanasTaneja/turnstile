@@ -37,7 +37,7 @@ func jobStatusToDB(jobStatus turnstilev1.Job_ProcessingStatus_Status) (string, e
 	}
 }
 
-func (p *PostgresStore) ClaimJob(ctx context.Context, claimant string, maxRetries int) (*turnstilev1.Job, error) {
+func (p *Store) ClaimJob(ctx context.Context, claimant string, maxRetries int) (*turnstilev1.Job, error) {
 	select {
 	case <-ctx.Done():
 		p.logger.Info("context revoked for claim job")
@@ -45,13 +45,7 @@ func (p *PostgresStore) ClaimJob(ctx context.Context, claimant string, maxRetrie
 	default: // non blocing if context is not done.
 	}
 
-	if err := p.pool.Ping(ctx); err != nil {
-		// error channel gets set in parent function.
-		p.logger.Info("ping failed worker claim job")
-		return nil, err
-	}
-
-	rows, err := p.pool.Query(
+	rows, err := p.db.Pool.Query(
 		ctx,
 		`
 		WITH candidate AS (
@@ -132,15 +126,10 @@ func (p *PostgresStore) ClaimJob(ctx context.Context, claimant string, maxRetrie
 	}, nil
 }
 
-func (p *PostgresStore) MarkJobFailed(ctx context.Context, job *turnstilev1.Job, errorMessage error) error {
+func (p *Store) MarkJobFailed(ctx context.Context, job *turnstilev1.Job, errorMessage error) error {
 
 	// now lets go insie the job table and fix this.
-	if err := p.pool.Ping(ctx); err != nil {
-		p.logger.Info("ping failed worker mark fail")
-		return err
-	}
-
-	rows, err := p.pool.Query(
+	rows, err := p.db.Pool.Query(
 		ctx,
 		`
         UPDATE jobs

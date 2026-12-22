@@ -10,7 +10,7 @@ import (
 )
 
 // JobStore is the slice of pkg/jobstore that the control plane needs.
-// Keep it small and owned here; *jobstore.PostgresStore satisfies it implicitly.
+// Keep it small and owned here; *jobstore.Store satisfies it implicitly.
 type JobStore interface {
 	// TODO: add methods as the handlers need them, e.g.
 	// CreateJob(ctx context.Context, job *turnstilev1.Job) (*turnstilev1.Job, error)
