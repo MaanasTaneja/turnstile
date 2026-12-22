@@ -7,8 +7,26 @@ CREATE TABLE jobs (
     ),
     idempotency_key TEXT UNIQUE,
 
-    -- TODO: spec columns (script, requirements, args, pool, timeout_seconds),
-    -- tenant namespace, and the virtual-clock deadline.
+    -- Tenant and metadata.
+    namespace TEXT NOT NULL DEFAULT 'default',
+    name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+
+    -- Spec: what the user asked to run.
+    script TEXT NOT NULL DEFAULT '',
+    requirements TEXT[] NOT NULL DEFAULT '{}',
+    args TEXT[] NOT NULL DEFAULT '{}',
+    pool TEXT NOT NULL DEFAULT 'default',
+    timeout_seconds INTEGER NOT NULL DEFAULT 300 CHECK (timeout_seconds > 0),
+
+    -- Virtual-clock deadline, stamped by the control plane. Earliest runs first.
+    deadline TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    -- Result. exit_code is NULL until the script has exited.
+    exit_code INTEGER,
+    stdout TEXT NOT NULL DEFAULT '',
+    stderr TEXT NOT NULL DEFAULT '',
+    started_at TIMESTAMPTZ,
 
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts > 0),
