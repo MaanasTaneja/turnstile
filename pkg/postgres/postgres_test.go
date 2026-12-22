@@ -6,41 +6,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const defaultTestDatabaseURL = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
-
 // unreachableURL points at a port nothing listens on, so every ping fails.
 const unreachableURL = "postgres://x:x@127.0.0.1:1/x?sslmode=disable"
 
 var discardLogger = slog.New(slog.NewTextHandler(io.Discard, nil))
-
-// newTestDB connects to the compose database and closes it when the test ends.
-func newTestDB(t *testing.T) *Postgres {
-	t.Helper()
-
-	url := os.Getenv("TURNSTILE_TEST_DATABASE_URL")
-	if url == "" {
-		url = defaultTestDatabaseURL
-	}
-
-	cfg := DefaultConfig()
-	cfg.ApplicationName = "turnstile-test"
-	cfg.InitializationTimeout = 5 * time.Second
-
-	db, err := New(t.Context(), url, cfg, discardLogger)
-	if err != nil {
-		t.Fatalf("connect to test database (is `docker compose up -d` running?): %v", err)
-	}
-	t.Cleanup(db.Pool.Close)
-
-	return db
-}
 
 // testNamespace returns a unique tenant name and deletes that tenant when the test ends.
 func testNamespace(t *testing.T, db *Postgres) string {
@@ -78,7 +53,7 @@ func tenantExists(t *testing.T, db *Postgres, ns string) bool {
 }
 
 func TestNewAndReady(t *testing.T) {
-	db := newTestDB(t)
+	db := NewTestDB(t)
 
 	if err := db.Ready(t.Context()); err != nil {
 		t.Fatalf("Ready: %v", err)
@@ -127,7 +102,7 @@ func TestNewStopsOnCancelledContext(t *testing.T) {
 }
 
 func TestWithTxCommits(t *testing.T) {
-	db := newTestDB(t)
+	db := NewTestDB(t)
 	ns := testNamespace(t, db)
 
 	err := db.WithTx(t.Context(), func(tx pgx.Tx) error {
@@ -143,7 +118,7 @@ func TestWithTxCommits(t *testing.T) {
 }
 
 func TestWithTxRollsBackOnError(t *testing.T) {
-	db := newTestDB(t)
+	db := NewTestDB(t)
 	ns := testNamespace(t, db)
 	boom := errors.New("boom")
 
@@ -163,7 +138,7 @@ func TestWithTxRollsBackOnError(t *testing.T) {
 }
 
 func TestWithTxRollsBackOnPanic(t *testing.T) {
-	db := newTestDB(t)
+	db := NewTestDB(t)
 	ns := testNamespace(t, db)
 
 	func() {
@@ -187,7 +162,7 @@ func TestWithTxRollsBackOnPanic(t *testing.T) {
 }
 
 func TestErrorHelpers(t *testing.T) {
-	db := newTestDB(t)
+	db := NewTestDB(t)
 	ctx := t.Context()
 
 	t.Run("unique violation", func(t *testing.T) {

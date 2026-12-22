@@ -6,40 +6,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"testing"
 	"time"
 
+	"github.com/MaanasTaneja/turnstile/pkg/postgres"
 	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func newJobTestStore(t *testing.T) (context.Context, *pgxpool.Pool, *PostgresStore) {
+func newJobTestStore(t *testing.T) (context.Context, *pgxpool.Pool, *Store) {
 	t.Helper()
-
-	databaseURL := os.Getenv("TURNSTILE_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = "postgres://maanas:maanas@localhost:5432/turnstile?sslmode=disable"
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		pool.Close()
-		cancel()
-	})
-
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatal(err)
-	}
-
+	db := postgres.NewTestDB(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return ctx, pool, New(logger, pool)
+	return t.Context(), db.Pool, New(logger, db)
 }
 
 func TestClaimJob(t *testing.T) {
