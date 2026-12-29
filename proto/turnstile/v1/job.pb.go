@@ -285,11 +285,9 @@ type Job_Spec struct {
 	// Kill the script after this long. 0 means the server default.
 	TimeoutSeconds int32 `protobuf:"varint,5,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
 	// Retry budget. 0 means the server default.
-	MaxAttempts int32 `protobuf:"varint,6,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
-	// Retrying a create with the same key returns the same job.
-	IdempotencyKey string `protobuf:"bytes,7,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	MaxAttempts   int32 `protobuf:"varint,6,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Job_Spec) Reset() {
@@ -362,13 +360,6 @@ func (x *Job_Spec) GetMaxAttempts() int32 {
 		return x.MaxAttempts
 	}
 	return 0
-}
-
-func (x *Job_Spec) GetIdempotencyKey() string {
-	if x != nil {
-		return x.IdempotencyKey
-	}
-	return ""
 }
 
 type Job_ProcessingStatus struct {
@@ -469,22 +460,21 @@ var File_turnstile_v1_job_proto protoreflect.FileDescriptor
 
 const file_turnstile_v1_job_proto_rawDesc = "" +
 	"\n" +
-	"\x16turnstile/v1/job.proto\x12\fturnstile.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19turnstile/v1/common.proto\"\xd4\a\n" +
+	"\x16turnstile/v1/job.proto\x12\fturnstile.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19turnstile/v1/common.proto\"\xab\a\n" +
 	"\x03Job\x12\x12\n" +
 	"\x04uuid\x18\x01 \x01(\tR\x04uuid\x129\n" +
 	"\vtenant_meta\x18\x02 \x01(\v2\x18.turnstile.v1.TenantMetaR\n" +
 	"tenantMeta\x12&\n" +
 	"\x04meta\x18\x03 \x01(\v2\x12.turnstile.v1.MetaR\x04meta\x12*\n" +
 	"\x04spec\x18\x04 \x01(\v2\x16.turnstile.v1.Job.SpecR\x04spec\x12O\n" +
-	"\x11processing_status\x18\x05 \x01(\v2\".turnstile.v1.Job.ProcessingStatusR\x10processingStatus\x1a\xdf\x01\n" +
+	"\x11processing_status\x18\x05 \x01(\v2\".turnstile.v1.Job.ProcessingStatusR\x10processingStatus\x1a\xb6\x01\n" +
 	"\x04Spec\x12\x16\n" +
 	"\x06script\x18\x01 \x01(\tR\x06script\x12\"\n" +
 	"\frequirements\x18\x02 \x03(\tR\frequirements\x12\x12\n" +
 	"\x04args\x18\x03 \x03(\tR\x04args\x12\x12\n" +
 	"\x04pool\x18\x04 \x01(\tR\x04pool\x12'\n" +
 	"\x0ftimeout_seconds\x18\x05 \x01(\x05R\x0etimeoutSeconds\x12!\n" +
-	"\fmax_attempts\x18\x06 \x01(\x05R\vmaxAttempts\x12'\n" +
-	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\x1a\xf6\x03\n" +
+	"\fmax_attempts\x18\x06 \x01(\x05R\vmaxAttempts\x1a\xf6\x03\n" +
 	"\x10ProcessingStatus\x12A\n" +
 	"\x06status\x18\x01 \x01(\x0e2).turnstile.v1.Job.ProcessingStatus.StatusR\x06status\x126\n" +
 	"\bdeadline\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x12\x1a\n" +

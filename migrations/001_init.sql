@@ -13,7 +13,6 @@ CREATE TABLE jobs (
     status TEXT NOT NULL CHECK (
         status IN ('queued', 'running', 'succeeded', 'failed')
     ),
-    idempotency_key TEXT UNIQUE,
 
     -- Tenant and metadata.
     namespace TEXT NOT NULL DEFAULT 'default' REFERENCES tenants (namespace),
