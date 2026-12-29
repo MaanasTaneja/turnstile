@@ -15,9 +15,12 @@ turnstilectl ──gRPC──> controlplane ──> PostgreSQL <── jobschedu
 | `turnstilectl` | CLI. Submits scripts and reads job status. |
 | `controlplane` | gRPC `JobService`. Validates submissions, stamps each job with a virtual-clock deadline, stores it as `queued`. Never runs code. |
 | `jobscheduler` | Claims the queued job with the earliest deadline, prepares a venv for its requirements, runs the script, records the result. Runs N scripts concurrently. |
-| PostgreSQL | The only thing the control plane and scheduler share. Jobs are claimed with `FOR UPDATE SKIP LOCKED`, so many schedulers can run safely side by side. |
+| PostgreSQL | The only thing the control plane and scheduler share. Jobs are claimed with `FOR UPDATE SKIP LOCKED`, so the scheduler's worker threads never take the same job. |
 
-A job moves through `QUEUED → RUNNING → SUCCEEDED | FAILED`. Running jobs hold a lease; if a scheduler dies, the job can be reclaimed once its lease expires.
+A job moves through `QUEUED → RUNNING → SUCCEEDED | FAILED`.
+
+- **One scheduler at a time (v1).** If it stops mid-job, the job is left `running`; the next time the scheduler starts it puts those jobs back in the queue. This does not count as a failed attempt.
+- **Retries are for our failures, not yours.** If the scheduler fails to set up the job (venv, `pip install`, starting Python), the job is retried with a backoff, up to its attempt limit. If your script exits non-zero or hits its timeout, the job fails straight away.
 
 ## Repository layout
 
@@ -79,7 +82,7 @@ protoc -I proto \
 
 ## Roadmap
 
-1. **MVP:** store job specs, implement `CreateJob`/`GetJob`, run scripts in `runJob`, record stdout/stderr and exit codes, reap expired leases.
+1. **MVP:** store job specs, implement `CreateJob`/`GetJob`, run scripts in `runJob`, record stdout/stderr and exit codes, requeue stranded jobs on scheduler start.
 2. **Worker pool:** producer/consumer channel with a per-scheduler concurrency limit.
 3. **Multi-tenancy:** per-tenant concurrency quotas and named pools (e.g. `default`, `heavy`).
 4. **Fair scheduling:** virtual-clock deadlines so busy tenants can't starve quiet ones.

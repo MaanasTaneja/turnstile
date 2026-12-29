@@ -1,11 +1,49 @@
 package jobstore
 
 import (
-	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	turnstilev1 "github.com/MaanasTaneja/turnstile/proto/turnstile/v1"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+/*
+okay so a few of the functions i need to make here
+first few functions are scheduler specific
+The scheduler uses:
+- ClaimJob
+- MarkJobSucceeded
+- MarkJobFailed
+- RequeueStrandedJobs
+
+and then these are contorl plane specific
+The control plane uses:
+- TenantSchedule
+- CreateJob
+- GetJob
+- ListJobs
+- GetJobLogs
+- DeleteJob
+
+and then i need a const job columns that defines the job columns?
+and then i need a private scdan jobs funciton to transalte pg rows into tuenstile job objects.
+and getJobByIdempotencyKey
+*/
+
+var (
+	ErrJobNotFound    = errors.New("jobstore: job not found")
+	ErrTenantNotFound = errors.New("jobstore: tenant not found")
+	ErrNotDeletable   = errors.New("jobstore: job is not finished")
+)
+
+const jobColumns = `
+        id, namespace, name, description,
+        script, requirements, args, pool, timeout_seconds, max_attempts, idempotency_key,
+        status, deadline, attempts, exit_code, error_message,
+        started_at, completed_at, created_at, updated_at`
 
 func jobStatusFromDB(jobStatus string) (turnstilev1.Job_ProcessingStatus_Status, error) {
 	switch jobStatus {
@@ -37,132 +75,90 @@ func jobStatusToDB(jobStatus turnstilev1.Job_ProcessingStatus_Status) (string, e
 	}
 }
 
-func (p *Store) ClaimJob(ctx context.Context, claimant string, maxRetries int) (*turnstilev1.Job, error) {
-	select {
-	case <-ctx.Done():
-		p.logger.Info("context revoked for claim job")
-		return nil, nil
-	default: // non blocing if context is not done.
-	}
-
-	rows, err := p.db.Pool.Query(
-		ctx,
-		`
-		WITH candidate AS (
-			SELECT id
-			FROM jobs
-			WHERE status = 'queued'
-				AND attempts < max_attempts
-				AND attempts < $2
-				AND run_after <= NOW()
-			ORDER BY run_after, created_at, id
-			FOR UPDATE SKIP LOCKED
-			LIMIT 1
-		)
-		UPDATE jobs AS job
-		SET
-			status = 'running',
-			attempts = job.attempts + 1,
-			updated_at = NOW(),
-			locked_by = $1,
-			lease_expires_at = NOW() + INTERVAL '5 minutes'
-		FROM candidate
-		WHERE job.id = candidate.id
-		RETURNING job.id, job.status, job.attempts;
-		`,
-		claimant,
-		maxRetries,
+func scanJob(row pgx.Row) (*turnstilev1.Job, error) {
+	var (
+		id, namespace, name, description   string
+		script, pool, status, errorMessage string
+		requirements, args                 []string
+		timeoutSeconds, maxAttempts        int32
+		attempts                           int32
+		idempotencyKey                     *string // nullable → pointer
+		exitCode                           *int32  // NULL until the script exits
+		deadline, createdAt, updatedAt     time.Time
+		startedAt, completedAt             *time.Time
 	)
 
-	// okay this will work tehcnically, since we onluy select these
-	// columns which sucks.. since alot of other cols, what ar they for
-	// yeah we can keep these other fields fully internal
-	// in our store jobs.go, we will handle this shitinternally
-	// and in the worker we will deal with this.
-
-	// nvm here this query needs to update as well the attempts and updated, since
-	// lock ends as soon as this query is done, then race condition ensues.
-	// okay so this shoudl attempt += 1, updated at time and check attempts.
-
-	if err != nil {
-		p.logger.Info("query to postgres failed worker claim job")
-		return nil, err
-	}
-
-	defer rows.Close()
-
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			p.logger.Info("could not read claimed job row")
-			return nil, err
-		}
-		return nil, nil // no such row found in the db. basicaly a skip / no op inside the worker
-	}
-
-	var jobUUID string
-	var jobStatus string
-	var attempts int32
-
-	if err := rows.Scan(
-		&jobUUID,
-		&jobStatus,
-		&attempts,
+	if err := row.Scan(
+		&id, &namespace, &name, &description,
+		&script, &requirements, &args, &pool, &timeoutSeconds, &maxAttempts, &idempotencyKey,
+		&status, &deadline, &attempts, &exitCode, &errorMessage,
+		&startedAt, &completedAt, &createdAt, &updatedAt,
 	); err != nil {
 		return nil, err
 	}
 
-	protoStatus, err := jobStatusFromDB(jobStatus)
+	protoStatus, err := jobStatusFromDB(status)
 	if err != nil {
 		return nil, err
 	}
 
-	// TODO: return the spec (script, requirements, ...) too once those columns exist.
 	return &turnstilev1.Job{
-		Uuid: jobUUID,
+		Uuid: id,
+		TenantMeta: &turnstilev1.TenantMeta{
+			Namespace: namespace,
+		},
+		Meta: &turnstilev1.Meta{
+			Name:        name,
+			Description: description,
+			CreateTime:  timestamppb.New(createdAt),
+			UpdateTime:  timestamppb.New(updatedAt),
+		},
+		Spec: &turnstilev1.Job_Spec{
+			Script:         script,
+			Requirements:   requirements,
+			Args:           args,
+			Pool:           pool,
+			TimeoutSeconds: timeoutSeconds,
+			MaxAttempts:    maxAttempts,
+			IdempotencyKey: derefString(idempotencyKey),
+		},
 		ProcessingStatus: &turnstilev1.Job_ProcessingStatus{
-			Status:   protoStatus,
-			Attempts: attempts,
+			Status:         protoStatus,
+			Deadline:       timestamppb.New(deadline),
+			Attempts:       attempts,
+			ExitCode:       derefInt32(exitCode),
+			ErrorMessage:   errorMessage,
+			StartTime:      optionalTimestamp(startedAt),
+			CompletionTime: optionalTimestamp(completedAt),
 		},
 	}, nil
 }
 
-func (p *Store) MarkJobFailed(ctx context.Context, job *turnstilev1.Job, errorMessage error) error {
-
-	// now lets go insie the job table and fix this.
-	rows, err := p.db.Pool.Query(
-		ctx,
-		`
-        UPDATE jobs
-        SET
-            status = 'failed',
-            error_message = $1,
-            completed_at = NOW(),
-            updated_at = NOW(),
-            locked_by = NULL,
-            lease_expires_at = NULL
-        WHERE id = $2
-			AND status = 'running'
-        RETURNING id;
-		`,
-		errorMessage.Error(),
-		job.GetUuid(),
-	)
-
-	if err != nil {
-		p.logger.Info("insert failed worker mark fail")
-		return err
+func derefString(s *string) string {
+	if s == nil {
+		return ""
 	}
+	return *s
+}
 
-	defer rows.Close()
-
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			p.logger.Error("could not insert")
-			return err
-		}
-
-		return fmt.Errorf("we should not be having no returned id for a mark nil?") // tehcnicaly a sucess? but this sholld also not happen?
+func derefInt32(n *int32) int32 {
+	if n == nil {
+		return 0
 	}
+	return *n
+}
 
-	return nil
+func optionalTimestamp(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
+}
+
+// pgx writes a nil slice as NULL; requirements/args are NOT NULL.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
