@@ -42,9 +42,6 @@ message Job {
 
     // Retry budget. 0 means the server default.
     int32 max_attempts = 6;
-
-    // Retrying a create with the same key returns the same job.
-    string idempotency_key = 7;
   }
 
   message ProcessingStatus {

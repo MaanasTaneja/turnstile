@@ -30,7 +30,6 @@ The control plane uses:
 
 and then i need a const job columns that defines the job columns?
 and then i need a private scdan jobs funciton to transalte pg rows into tuenstile job objects.
-and getJobByIdempotencyKey
 */
 
 var (
@@ -41,7 +40,7 @@ var (
 
 const jobColumns = `
         id, namespace, name, description,
-        script, requirements, args, pool, timeout_seconds, max_attempts, idempotency_key,
+        script, requirements, args, pool, timeout_seconds, max_attempts,
         status, deadline, attempts, exit_code, error_message,
         started_at, completed_at, created_at, updated_at`
 
@@ -82,15 +81,14 @@ func scanJob(row pgx.Row) (*turnstilev1.Job, error) {
 		requirements, args                 []string
 		timeoutSeconds, maxAttempts        int32
 		attempts                           int32
-		idempotencyKey                     *string // nullable → pointer
-		exitCode                           *int32  // NULL until the script exits
+		exitCode                           *int32 // NULL until the script exits
 		deadline, createdAt, updatedAt     time.Time
 		startedAt, completedAt             *time.Time
 	)
 
 	if err := row.Scan(
 		&id, &namespace, &name, &description,
-		&script, &requirements, &args, &pool, &timeoutSeconds, &maxAttempts, &idempotencyKey,
+		&script, &requirements, &args, &pool, &timeoutSeconds, &maxAttempts,
 		&status, &deadline, &attempts, &exitCode, &errorMessage,
 		&startedAt, &completedAt, &createdAt, &updatedAt,
 	); err != nil {
@@ -120,7 +118,6 @@ func scanJob(row pgx.Row) (*turnstilev1.Job, error) {
 			Pool:           pool,
 			TimeoutSeconds: timeoutSeconds,
 			MaxAttempts:    maxAttempts,
-			IdempotencyKey: derefString(idempotencyKey),
 		},
 		ProcessingStatus: &turnstilev1.Job_ProcessingStatus{
 			Status:         protoStatus,
@@ -132,13 +129,6 @@ func scanJob(row pgx.Row) (*turnstilev1.Job, error) {
 			CompletionTime: optionalTimestamp(completedAt),
 		},
 	}, nil
-}
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func derefInt32(n *int32) int32 {

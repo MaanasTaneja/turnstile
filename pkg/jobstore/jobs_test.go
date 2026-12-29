@@ -110,16 +110,15 @@ func TestScanJob(t *testing.T) {
 	poolName := testPool(t, pool)
 
 	deadline := time.Now().Add(time.Hour).Truncate(time.Microsecond)
-	key := fmt.Sprintf("scan-job-test-%d", time.Now().UnixNano())
 
 	var id string
 	err := pool.QueryRow(ctx, `
 		INSERT INTO jobs (status, namespace, name, description, script, requirements, args,
-		                  pool, timeout_seconds, max_attempts, idempotency_key, deadline)
+		                  pool, timeout_seconds, max_attempts, deadline)
 		VALUES ('queued', 'acme', 'hello', 'says hi', 'print("hi")', '{requests==2.32.3}', '{--n,3}',
-		        $1, 60, 5, $2, $3)
+		        $1, 60, 5, $2)
 		RETURNING id`,
-		poolName, key, deadline,
+		poolName, deadline,
 	).Scan(&id)
 	if err != nil {
 		t.Fatalf("insert job: %v", err)
@@ -152,9 +151,6 @@ func TestScanJob(t *testing.T) {
 	if spec.GetPool() != poolName || spec.GetTimeoutSeconds() != 60 || spec.GetMaxAttempts() != 5 {
 		t.Errorf("spec: got pool %q timeout %d max_attempts %d", spec.GetPool(), spec.GetTimeoutSeconds(), spec.GetMaxAttempts())
 	}
-	if spec.GetIdempotencyKey() != key {
-		t.Errorf("idempotency key: got %q, want %q", spec.GetIdempotencyKey(), key)
-	}
 
 	ps := job.GetProcessingStatus()
 	if ps.GetStatus() != turnstilev1.Job_ProcessingStatus_STATUS_QUEUED {
@@ -175,25 +171,7 @@ func TestScanJob(t *testing.T) {
 	}
 }
 
-func TestScanJobNullIdempotencyKey(t *testing.T) {
-	ctx, pool, _ := newJobTestStore(t)
-	poolName := testPool(t, pool)
-	id := insertJob(t, ctx, pool, testJob{pool: poolName})
-
-	job, err := scanJob(pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id = $1`, id))
-	if err != nil {
-		t.Fatalf("scanJob: %v", err)
-	}
-	if got := job.GetSpec().GetIdempotencyKey(); got != "" {
-		t.Errorf("idempotency key: got %q, want empty for NULL", got)
-	}
-}
-
 func TestHelpers(t *testing.T) {
-	s := "x"
-	if derefString(nil) != "" || derefString(&s) != "x" {
-		t.Error("derefString")
-	}
 	n := int32(7)
 	if derefInt32(nil) != 0 || derefInt32(&n) != 7 {
 		t.Error("derefInt32")
