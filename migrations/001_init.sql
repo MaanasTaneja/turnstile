@@ -36,17 +36,18 @@ CREATE TABLE jobs (
     stderr TEXT NOT NULL DEFAULT '',
     started_at TIMESTAMPTZ,
 
+    -- Retries. attempts counts failures on the scheduler's side (venv, pip,
+    -- starting Python); it is incremented when a run fails, not when it is
+    -- claimed, so requeueing a stranded job does not use up an attempt.
+    -- run_after delays a retried job (backoff).
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts > 0),
     run_after TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    locked_by TEXT,
-    lease_expires_at TIMESTAMPTZ,
     error_message TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at TIMESTAMPTZ,
     CHECK (attempts <= max_attempts),
-    CHECK ((locked_by IS NULL) = (lease_expires_at IS NULL)),
     CHECK (
         (status IN ('succeeded', 'failed') AND completed_at IS NOT NULL)
         OR
@@ -62,9 +63,5 @@ CREATE INDEX jobs_queued_claim_idx
 -- ListJobs: a tenant's jobs in deadline order, keyset-paginated on (deadline, id).
 CREATE INDEX jobs_namespace_deadline_idx
     ON jobs (namespace, deadline, id);
-
-CREATE INDEX jobs_expired_lease_idx
-    ON jobs (lease_expires_at)
-    WHERE status = 'running';
 
 COMMIT;
